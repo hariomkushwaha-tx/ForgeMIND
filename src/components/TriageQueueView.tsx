@@ -4,6 +4,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Download,
   GitMerge,
   Loader2,
   Play,
@@ -127,6 +128,47 @@ export function TriageQueueView({
     return map;
   }, [engineers]);
 
+  const handleExportCsv = () => {
+    const escapeCsv = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'Issue Key',
+      'Summary',
+      'Severity',
+      'Status',
+      'Component',
+      'Assignee',
+      'Labels',
+      'Duplicate Of',
+      'Root Cause',
+    ];
+    const rows = filteredBugs.map((b) => {
+      const eng = b.assigneeId ? engineerMap.get(b.assigneeId)?.name ?? b.assigneeId : 'Unassigned';
+      return [
+        b.key,
+        b.summary,
+        b.severity,
+        b.status,
+        b.component,
+        eng,
+        b.labels.join('; '),
+        b.duplicateOf ?? '',
+        b.triage?.rootCauseHypothesis ?? '',
+      ]
+        .map(escapeCsv)
+        .join(',');
+    });
+    const csv = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `forgemind-jira-triage-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -139,23 +181,35 @@ export function TriageQueueView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onBatchTriage}
-          disabled={batchTriaging || metrics.needsTriage === 0}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {batchTriaging ? (
-            <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-          ) : (
-            <Play className="h-4 w-4 text-blue-600" />
-          )}
-          <span>
-            {batchTriaging
-              ? 'Triaging Queue...'
-              : `Auto-Triage Untriaged (${metrics.needsTriage})`}
-          </span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filteredBugs.length === 0}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="h-4 w-4" />
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onBatchTriage}
+            disabled={batchTriaging || metrics.needsTriage === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {batchTriaging ? (
+              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+            ) : (
+              <Play className="h-4 w-4 text-blue-600" />
+            )}
+            <span>
+              {batchTriaging
+                ? 'Triaging Queue...'
+                : `Auto-Triage Untriaged (${metrics.needsTriage})`}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* 4-column summary strip */}

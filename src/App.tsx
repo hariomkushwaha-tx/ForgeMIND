@@ -5,6 +5,7 @@ import { ForgeCodebaseView } from './components/ForgeCodebaseView';
 import { IssuePanelSimulator } from './components/IssuePanelSimulator';
 import { NewBugModal } from './components/NewBugModal';
 import { RoutingRulesView } from './components/RoutingRulesView';
+import { RovoAgentView } from './components/RovoAgentView';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { TriageQueueView } from './components/TriageQueueView';
@@ -590,6 +591,18 @@ export default function App() {
               onGenerateAutofix={handleGenerateAutofix}
               onApplyTriage={handleApplyTriage}
               onSimulateWebhook={handleSimulateWebhook}
+            />
+          )}
+
+          {activeTab === 'rovo' && (
+            <RovoAgentView
+              bugs={bugs}
+              engineers={computedEngineers}
+              rules={rules}
+              onOpenIssue={(key) => {
+                setSelectedKey(key);
+                setActiveTab('simulator');
+              }}
             />
           )}
 

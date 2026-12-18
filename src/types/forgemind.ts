@@ -125,6 +125,7 @@ export interface ForgeFile {
 export type WorkspaceTab =
   | 'queue'
   | 'simulator'
+  | 'rovo'
   | 'clusters'
   | 'routing'
   | 'codebase';

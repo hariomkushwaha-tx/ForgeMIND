@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Bot,
   Code2,
   GitMerge,
   Inbox,
@@ -31,6 +32,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'queue', label: 'Triage Queue', icon: Inbox },
   { id: 'simulator', label: 'Jira Issue Panel', icon: Layers },
+  { id: 'rovo', label: 'Rovo Agent', icon: Bot },
   { id: 'clusters', label: 'Duplicate Clusters', icon: GitMerge },
   { id: 'routing', label: 'Routing & Rules', icon: Sliders },
   { id: 'codebase', label: 'Forge Codebase', icon: Code2 },

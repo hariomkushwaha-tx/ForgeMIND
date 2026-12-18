@@ -12,6 +12,7 @@ interface TopBarProps {
 const TAB_TITLES: Record<WorkspaceTab, string> = {
   queue: 'Triage Queue',
   simulator: 'Jira Issue Panel',
+  rovo: 'Rovo Agent',
   clusters: 'Duplicate Clusters',
   routing: 'Routing & Rules',
   codebase: 'Forge Codebase',
