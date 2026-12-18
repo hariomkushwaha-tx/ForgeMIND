@@ -1,0 +1,8 @@
+{
+  "name": "ForgeMIND",
+  "description": "AI-powered Atlassian Forge plugin for autonomous Jira bug triage, root-cause diagnosis, duplicate detection, and intelligent engineer routing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
