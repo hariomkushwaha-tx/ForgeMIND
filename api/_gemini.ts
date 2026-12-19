@@ -25,6 +25,16 @@ export function getGeminiClient() {
   });
 }
 
+export function isRateLimitError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    raw.includes('429') ||
+    raw.includes('RESOURCE_EXHAUSTED') ||
+    raw.toLowerCase().includes('rate limit') ||
+    raw.toLowerCase().includes('quota')
+  );
+}
+
 export function isTransientHighDemandError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
   return (
@@ -36,8 +46,34 @@ export function isTransientHighDemandError(err: unknown): boolean {
   );
 }
 
+export function shouldFallbackModel(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    isTransientHighDemandError(err) ||
+    isRateLimitError(err) ||
+    raw.toLowerCase().includes('timeout') ||
+    raw.toLowerCase().includes('timed out')
+  );
+}
+
 export function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 export interface ModelInteractionRequest {
@@ -56,25 +92,36 @@ export async function createInteractionWithRetry(
   ai: GoogleGenAI,
   params: ModelInteractionRequest
 ) {
-  const delays = [700, 1500];
-  let lastError: unknown;
-
-  for (let attempt = 0; attempt <= delays.length; attempt++) {
-    try {
-      const result = await ai.interactions.create(
-        params as Parameters<GoogleGenAI['interactions']['create']>[0]
-      );
-      return { result, usedModel: params.model };
-    } catch (err) {
-      lastError = err;
-      if (!isTransientHighDemandError(err) || attempt === delays.length) {
-        break;
-      }
-      await sleep(delays[attempt]);
-    }
+  // Fast mode routes directly to gemini-3.5-flash-lite for sub-second reliability
+  if (params.model === 'gemini-4-hydrogen' && params.generation_config?.thinking_level === 'low') {
+    const { thinking_level: _ignored, ...restConfig } = params.generation_config ?? {};
+    const fastParams: ModelInteractionRequest = {
+      ...params,
+      model: 'gemini-3.5-flash-lite',
+      generation_config: Object.keys(restConfig).length > 0 ? restConfig : undefined,
+    };
+    const result = await ai.interactions.create(
+      fastParams as Parameters<GoogleGenAI['interactions']['create']>[0]
+    );
+    return { result, usedModel: 'gemini-3.5-flash-lite' };
   }
 
-  if (isTransientHighDemandError(lastError) && params.model === 'gemini-4-hydrogen') {
+  let lastError: unknown;
+
+  try {
+    const call = ai.interactions.create(
+      params as Parameters<GoogleGenAI['interactions']['create']>[0]
+    );
+    const result =
+      params.model === 'gemini-4-hydrogen'
+        ? await withTimeout(call, 12000, 'gemini-4-hydrogen')
+        : await call;
+    return { result, usedModel: params.model };
+  } catch (err) {
+    lastError = err;
+  }
+
+  if (shouldFallbackModel(lastError) && params.model === 'gemini-4-hydrogen') {
     const { thinking_level: _ignored, ...restConfig } = params.generation_config ?? {};
     const fallbackParams: ModelInteractionRequest = {
       ...params,

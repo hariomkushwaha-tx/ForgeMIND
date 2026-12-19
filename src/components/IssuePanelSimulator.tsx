@@ -499,25 +499,26 @@ export function IssuePanelSimulator({
           </div>
 
           {/* Panel Mode Segmented Navigation */}
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
+          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-full">
             {(
               [
-                { id: 'diagnosis', label: 'Diagnosis & Routing' },
-                { id: 'autofix', label: 'Hotfix & Tests' },
-                { id: 'copilot', label: 'AI Copilot' },
+                { id: 'diagnosis', label: 'Diagnosis & Routing', shortLabel: 'Diagnosis' },
+                { id: 'autofix', label: 'Hotfix & Tests', shortLabel: 'Hotfix' },
+                { id: 'copilot', label: 'AI Copilot', shortLabel: 'Copilot' },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setPanelMode(tab.id)}
-                className={`flex-1 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-w-0 px-2 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap truncate cursor-pointer ${
                   panelMode === tab.id
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                {tab.label}
+                <span className="sm:hidden">{tab.shortLabel}</span>
+                <span className="hidden sm:inline">{tab.label}</span>
               </button>
             ))}
           </div>
@@ -982,12 +983,12 @@ export function IssuePanelSimulator({
                   onChange={(e) => setCopilotInput(e.target.value)}
                   disabled={streamingCopilot}
                   placeholder={`Ask ForgeMIND about ${bug.key}...`}
-                  className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
                 <button
                   type="submit"
                   disabled={streamingCopilot || !copilotInput.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {streamingCopilot ? (
                     <Loader2 className="h-4 w-4 animate-spin" />

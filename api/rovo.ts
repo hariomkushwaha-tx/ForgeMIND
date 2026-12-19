@@ -3,7 +3,7 @@ import {
   type ApiResponse,
   formatApiError,
   getGeminiClient,
-  isTransientHighDemandError,
+  shouldFallbackModel,
   sleep,
 } from './_gemini.js';
 
@@ -73,24 +73,24 @@ Answer concisely with exact Jira keys (e.g. FM-108), actionable JQL when helpful
     let stream;
     try {
       stream = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.5-flash-lite',
         system_instruction:
           'You are ForgeMIND Rovo Agent for Atlassian Jira Cloud. You help engineering leads query the bug backlog, spot release risks, balance engineer workloads, and trigger triage actions.',
         input: prompt,
-        generation_config: {
-          thinking_level: 'medium',
-        },
         stream: true,
         store: false,
       });
     } catch (err) {
-      if (isTransientHighDemandError(err)) {
-        await sleep(700);
+      if (shouldFallbackModel(err)) {
+        await sleep(500);
         stream = await ai.interactions.create({
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-4-hydrogen',
           system_instruction:
             'You are ForgeMIND Rovo Agent for Atlassian Jira Cloud. You help engineering leads query the bug backlog, spot release risks, balance engineer workloads, and trigger triage actions.',
           input: prompt,
+          generation_config: {
+            thinking_level: 'low',
+          },
           stream: true,
           store: false,
         });

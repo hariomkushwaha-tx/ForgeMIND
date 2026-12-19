@@ -3,7 +3,7 @@ import {
   type ApiResponse,
   formatApiError,
   getGeminiClient,
-  isTransientHighDemandError,
+  shouldFallbackModel,
   sleep,
 } from './_gemini.js';
 
@@ -57,24 +57,24 @@ Respond directly to the Engineer's latest message with practical, technically ri
     let stream;
     try {
       stream = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.5-flash-lite',
         system_instruction:
           'You are ForgeMIND Engineering Copilot embedded inside Jira Cloud. Be concise, technical, and grounded in the bug context. Use clean Markdown code blocks when providing code, JQL, or terminal commands.',
         input: prompt,
-        generation_config: {
-          thinking_level: 'medium',
-        },
         stream: true,
         store: false,
       });
     } catch (err) {
-      if (isTransientHighDemandError(err)) {
-        await sleep(700);
+      if (shouldFallbackModel(err)) {
+        await sleep(500);
         stream = await ai.interactions.create({
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-4-hydrogen',
           system_instruction:
             'You are ForgeMIND Engineering Copilot embedded inside Jira Cloud. Be concise, technical, and grounded in the bug context. Use clean Markdown code blocks when providing code, JQL, or terminal commands.',
           input: prompt,
+          generation_config: {
+            thinking_level: 'low',
+          },
           stream: true,
           store: false,
         });

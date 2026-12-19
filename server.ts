@@ -23,6 +23,16 @@ function getGeminiClient() {
   });
 }
 
+function isRateLimitError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    raw.includes('429') ||
+    raw.includes('RESOURCE_EXHAUSTED') ||
+    raw.toLowerCase().includes('rate limit') ||
+    raw.toLowerCase().includes('quota')
+  );
+}
+
 function isTransientHighDemandError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
   return (
@@ -34,8 +44,34 @@ function isTransientHighDemandError(err: unknown): boolean {
   );
 }
 
+function shouldFallbackModel(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    isTransientHighDemandError(err) ||
+    isRateLimitError(err) ||
+    raw.toLowerCase().includes('timeout') ||
+    raw.toLowerCase().includes('timed out')
+  );
+}
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 interface ModelInteractionRequest {
@@ -54,26 +90,37 @@ async function createInteractionWithRetry(
   ai: GoogleGenAI,
   params: ModelInteractionRequest
 ) {
-  const delays = [700, 1500];
-  let lastError: unknown;
-
-  for (let attempt = 0; attempt <= delays.length; attempt++) {
-    try {
-      const result = await ai.interactions.create(
-        params as Parameters<GoogleGenAI['interactions']['create']>[0]
-      );
-      return { result, usedModel: params.model };
-    } catch (err) {
-      lastError = err;
-      if (!isTransientHighDemandError(err) || attempt === delays.length) {
-        break;
-      }
-      await sleep(delays[attempt]);
-    }
+  // Fast mode routes directly to gemini-3.5-flash-lite for sub-second reliability
+  if (params.model === 'gemini-4-hydrogen' && params.generation_config?.thinking_level === 'low') {
+    const { thinking_level: _ignored, ...restConfig } = params.generation_config ?? {};
+    const fastParams: ModelInteractionRequest = {
+      ...params,
+      model: 'gemini-3.5-flash-lite',
+      generation_config: Object.keys(restConfig).length > 0 ? restConfig : undefined,
+    };
+    const result = await ai.interactions.create(
+      fastParams as Parameters<GoogleGenAI['interactions']['create']>[0]
+    );
+    return { result, usedModel: 'gemini-3.5-flash-lite' };
   }
 
-  // If primary model is experiencing temporary 503 high demand, try secondary free-tier model
-  if (isTransientHighDemandError(lastError) && params.model === 'gemini-4-hydrogen') {
+  let lastError: unknown;
+
+  try {
+    const call = ai.interactions.create(
+      params as Parameters<GoogleGenAI['interactions']['create']>[0]
+    );
+    const result =
+      params.model === 'gemini-4-hydrogen'
+        ? await withTimeout(call, 12000, 'gemini-4-hydrogen')
+        : await call;
+    return { result, usedModel: params.model };
+  } catch (err) {
+    lastError = err;
+  }
+
+  // If primary model is rate-limited (429), overloaded (503), or times out, fall back to gemini-3.5-flash-lite
+  if (shouldFallbackModel(lastError) && params.model === 'gemini-4-hydrogen') {
     const { thinking_level: _ignored, ...restConfig } = params.generation_config ?? {};
     const fallbackParams: ModelInteractionRequest = {
       ...params,
@@ -599,24 +646,24 @@ Respond directly to the Engineer's latest message with practical, technically ri
     let stream;
     try {
       stream = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.5-flash-lite',
         system_instruction:
           'You are ForgeMIND Engineering Copilot embedded inside Jira Cloud. Be concise, technical, and grounded in the bug context. Use clean Markdown code blocks when providing code, JQL, or terminal commands.',
         input: prompt,
-        generation_config: {
-          thinking_level: 'medium',
-        },
         stream: true,
         store: false,
       });
     } catch (err) {
-      if (isTransientHighDemandError(err)) {
-        await sleep(700);
+      if (shouldFallbackModel(err)) {
+        await sleep(500);
         stream = await ai.interactions.create({
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-4-hydrogen',
           system_instruction:
             'You are ForgeMIND Engineering Copilot embedded inside Jira Cloud. Be concise, technical, and grounded in the bug context. Use clean Markdown code blocks when providing code, JQL, or terminal commands.',
           input: prompt,
+          generation_config: {
+            thinking_level: 'low',
+          },
           stream: true,
           store: false,
         });
@@ -899,24 +946,24 @@ Answer concisely with exact Jira keys (e.g. FM-108), actionable JQL when helpful
     let stream;
     try {
       stream = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.5-flash-lite',
         system_instruction:
           'You are ForgeMIND Rovo Agent for Atlassian Jira Cloud. You help engineering leads query the bug backlog, spot release risks, balance engineer workloads, and trigger triage actions.',
         input: prompt,
-        generation_config: {
-          thinking_level: 'medium',
-        },
         stream: true,
         store: false,
       });
     } catch (err) {
-      if (isTransientHighDemandError(err)) {
-        await sleep(700);
+      if (shouldFallbackModel(err)) {
+        await sleep(500);
         stream = await ai.interactions.create({
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-4-hydrogen',
           system_instruction:
             'You are ForgeMIND Rovo Agent for Atlassian Jira Cloud. You help engineering leads query the bug backlog, spot release risks, balance engineer workloads, and trigger triage actions.',
           input: prompt,
+          generation_config: {
+            thinking_level: 'low',
+          },
           stream: true,
           store: false,
         });
