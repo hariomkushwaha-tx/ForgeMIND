@@ -4,6 +4,7 @@ import {
   createInteractionWithRetry,
   formatApiError,
   getGeminiClient,
+  safeParseJson,
 } from './_gemini.js';
 
 const autofixSchema = {
@@ -74,7 +75,7 @@ Provide idiomatic TypeScript code, realistic error handling, and a thorough regr
 
     res.status(200).json({
       autofix: {
-        ...JSON.parse(rawText),
+        ...safeParseJson(rawText),
         generatedAt: new Date().toISOString(),
       },
     });

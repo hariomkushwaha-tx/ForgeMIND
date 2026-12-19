@@ -57,6 +57,7 @@ export function NewBugModal({ open, onClose, onCreateBug }: NewBugModalProps) {
   const [description, setDescription] = useState('');
   const [stackTrace, setStackTrace] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | undefined>(undefined);
+  const [screenshotMeta, setScreenshotMeta] = useState<string | null>(null);
   const [environment, setEnvironment] = useState('Production · Web + API');
   const [reporter, setReporter] = useState('Engineering QA');
   const [autoTriageNow, setAutoTriageNow] = useState(true);
@@ -75,21 +76,66 @@ export function NewBugModal({ open, onClose, onCreateBug }: NewBugModalProps) {
     setError(null);
   };
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const compressScreenshot = (file: File): Promise<{ dataUrl: string; kb: number }> =>
+    new Promise((resolve, reject) => {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1280;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = Math.min(maxDim / width, maxDim / height);
+            width = Math.max(1, Math.round(width * scale));
+            height = Math.max(1, Math.round(height * scale));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Canvas compression unavailable in this browser.'));
+            return;
+          }
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+          const approxKb = Math.max(1, Math.round((dataUrl.length * 3) / 4 / 1024));
+          resolve({ dataUrl, kb: approxKb });
+        } catch {
+          reject(new Error('Failed to process screenshot image.'));
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('Could not read image file. Please attach a valid PNG or JPG screenshot.'));
+      };
+      img.src = objectUrl;
+    });
+
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (file.size > 4 * 1024 * 1024) {
-      setError('Screenshot must be under 4 MB.');
+    if (!file.type.startsWith('image/')) {
+      setError('Please select a PNG, JPG, or WebP image file.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setScreenshotDataUrl(reader.result);
-        setError(null);
-      }
-    };
-    reader.readAsDataURL(file);
+    if (file.size > 10 * 1024 * 1024) {
+      setError('Source screenshot must be under 10 MB.');
+      return;
+    }
+    try {
+      const { dataUrl, kb } = await compressScreenshot(file);
+      setScreenshotDataUrl(dataUrl);
+      setScreenshotMeta(`Optimized for Gemini Vision (${kb} KB)`);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to attach screenshot.');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -117,6 +163,7 @@ export function NewBugModal({ open, onClose, onCreateBug }: NewBugModalProps) {
       setDescription('');
       setStackTrace('');
       setScreenshotDataUrl(undefined);
+      setScreenshotMeta(null);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create bug report.');
@@ -256,12 +303,15 @@ export function NewBugModal({ open, onClose, onCreateBug }: NewBugModalProps) {
                     className="h-12 w-16 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                   />
                   <span className="text-xs text-slate-600 dark:text-slate-300 truncate">
-                    Screenshot attached for Gemini Vision analysis
+                    {screenshotMeta || 'Screenshot attached for Gemini Vision analysis'}
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setScreenshotDataUrl(undefined)}
+                  onClick={() => {
+                    setScreenshotDataUrl(undefined);
+                    setScreenshotMeta(null);
+                  }}
                   aria-label="Remove screenshot"
                   className="p-1.5 rounded-md text-slate-500 hover:text-red-600 cursor-pointer"
                 >

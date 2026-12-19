@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { DuplicateClustersView } from './components/DuplicateClustersView';
 import { ForgeCodebaseView } from './components/ForgeCodebaseView';
 import { IssuePanelSimulator } from './components/IssuePanelSimulator';
@@ -63,6 +63,7 @@ export default function App() {
   const [newBugOpen, setNewBugOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem(STORAGE_KEYS.theme) === 'dark';
@@ -89,9 +90,20 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_KEYS.bugs, JSON.stringify(bugs));
     } catch {
-      // Ignore storage quota issues
+      try {
+        const compactBugs = bugs.map(({ screenshotDataUrl: _img, ...rest }) => rest);
+        localStorage.setItem(STORAGE_KEYS.bugs, JSON.stringify(compactBugs));
+      } catch {
+        // Ignore if browser storage is disabled or completely full
+      }
     }
   }, [bugs]);
+
+  useEffect(() => {
+    if (!successBanner) return;
+    const timer = window.setTimeout(() => setSuccessBanner(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [successBanner]);
 
   useEffect(() => {
     try {
@@ -250,52 +262,66 @@ export default function App() {
     const untriaged = bugs.filter((b) => b.status === 'Needs Triage');
     if (untriaged.length === 0) return;
     setErrorBanner(null);
+    setSuccessBanner(null);
     setBatchTriaging(true);
+    let completed = 0;
+    let failedKey: string | null = null;
     try {
       let currentSnapshot = [...bugs];
       for (const bug of untriaged) {
         setTriagingKey(bug.key);
-        const triage = await executeTriageForBug(bug, currentSnapshot, 'high');
-        const isDuplicate =
-          Boolean(triage.duplicateMatchKey) && triage.duplicateConfidence >= 80;
-        const validAssignee = engineers.some((e) => e.id === triage.recommendedAssigneeId)
-          ? triage.recommendedAssigneeId
-          : engineers[0].id;
+        try {
+          const triage = await executeTriageForBug(bug, currentSnapshot, 'high');
+          const isDuplicate =
+            Boolean(triage.duplicateMatchKey) && triage.duplicateConfidence >= 80;
+          const validAssignee = engineers.some((e) => e.id === triage.recommendedAssigneeId)
+            ? triage.recommendedAssigneeId
+            : engineers[0].id;
 
-        currentSnapshot = currentSnapshot.map((item) => {
-          if (item.key !== bug.key) return item;
-          return {
-            ...item,
-            status: isDuplicate ? 'Duplicate Flagged' : 'Auto-Triaged',
-            severity: triage.severity,
-            component: triage.component,
-            labels: triage.labels,
-            assigneeId: validAssignee,
-            duplicateOf: isDuplicate ? triage.duplicateMatchKey : item.duplicateOf,
-            triage: {
-              ...triage,
-              recommendedAssigneeId: validAssignee,
-            },
-            auditTrail: [
-              ...item.auditTrail,
-              {
-                id: `ev-${Date.now()}-${bug.key}`,
-                timestamp: new Date().toISOString(),
-                actor: 'ForgeMIND AI',
-                action: isDuplicate
-                  ? `Flagged Duplicate of ${triage.duplicateMatchKey}`
-                  : `Batch Triaged ${triage.severity}`,
-                detail: `Assigned to ${
-                  engineers.find((e) => e.id === validAssignee)?.name ?? validAssignee
-                } (${triage.component}).`,
+          currentSnapshot = currentSnapshot.map((item) => {
+            if (item.key !== bug.key) return item;
+            return {
+              ...item,
+              status: isDuplicate ? 'Duplicate Flagged' : 'Auto-Triaged',
+              severity: triage.severity,
+              component: triage.component,
+              labels: triage.labels,
+              assigneeId: validAssignee,
+              duplicateOf: isDuplicate ? triage.duplicateMatchKey : item.duplicateOf,
+              triage: {
+                ...triage,
+                recommendedAssigneeId: validAssignee,
               },
-            ],
-          };
-        });
-        setBugs(currentSnapshot);
+              auditTrail: [
+                ...item.auditTrail,
+                {
+                  id: `ev-${Date.now()}-${bug.key}`,
+                  timestamp: new Date().toISOString(),
+                  actor: 'ForgeMIND AI',
+                  action: isDuplicate
+                    ? `Flagged Duplicate of ${triage.duplicateMatchKey}`
+                    : `Batch Triaged ${triage.severity}`,
+                  detail: `Assigned to ${
+                    engineers.find((e) => e.id === validAssignee)?.name ?? validAssignee
+                  } (${triage.component}).`,
+                },
+              ],
+            };
+          });
+          setBugs(currentSnapshot);
+          completed += 1;
+        } catch (innerErr) {
+          failedKey = bug.key;
+          const msg = innerErr instanceof Error ? innerErr.message : 'Batch triage interrupted.';
+          setErrorBanner(
+            `Batch triage stopped on ${bug.key} after completing ${completed}/${untriaged.length} issues: ${msg}`
+          );
+          break;
+        }
       }
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Batch triage interrupted.');
+      if (!failedKey && completed > 0) {
+        setSuccessBanner(`Auto-triaged ${completed} Jira issue${completed === 1 ? '' : 's'} successfully.`);
+      }
     } finally {
       setTriagingKey(null);
       setBatchTriaging(false);
@@ -337,7 +363,7 @@ export default function App() {
     );
   };
 
-  const handleSimulateWebhook = async (key: string) => {
+  const handleSimulateWebhook = async (key: string, reasoningDepth: ReasoningDepth = 'high') => {
     const targetBug = bugs.find((b) => b.key === key);
     if (!targetBug) {
       throw new Error('Selected bug not found.');
@@ -351,6 +377,7 @@ export default function App() {
         existingBugs: bugs,
         engineers: computedEngineers,
         rules,
+        reasoningDepth,
       }),
     });
     const data = await res.json();
@@ -359,6 +386,49 @@ export default function App() {
       setErrorBanner(msg);
       throw new Error(msg);
     }
+
+    if (data.triage) {
+      const triage = data.triage as TriageResult;
+      const isDuplicate =
+        Boolean(triage.duplicateMatchKey) && triage.duplicateConfidence >= 80;
+      const validAssignee = engineers.some((e) => e.id === triage.recommendedAssigneeId)
+        ? triage.recommendedAssigneeId
+        : engineers[0].id;
+
+      setBugs((prev) =>
+        prev.map((b) =>
+          b.key === key
+            ? {
+                ...b,
+                status: isDuplicate ? 'Duplicate Flagged' : 'Auto-Triaged',
+                severity: triage.severity,
+                component: triage.component,
+                labels: triage.labels,
+                assigneeId: validAssignee,
+                duplicateOf: isDuplicate ? triage.duplicateMatchKey : b.duplicateOf,
+                triage: {
+                  ...triage,
+                  recommendedAssigneeId: validAssignee,
+                },
+                auditTrail: [
+                  ...b.auditTrail,
+                  {
+                    id: `ev-trigger-${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    actor: 'Forge Trigger',
+                    action: 'avi:jira:created:issue Executed',
+                    detail: `Applied ${triage.severity} in ${triage.component} and routed to ${
+                      engineers.find((e) => e.id === validAssignee)?.name ?? validAssignee
+                    }.`,
+                  },
+                ],
+              }
+            : b
+        )
+      );
+      setSuccessBanner(`Simulated Forge trigger and updated ${key} (${triage.severity}).`);
+    }
+
     return {
       forgeEvent: data.forgeEvent,
       jiraRestMutation: data.jiraRestMutation,
@@ -413,6 +483,8 @@ export default function App() {
     const updatedBugs = [newBug, ...bugs];
     setBugs(updatedBugs);
     setSelectedKey(nextKey);
+    setActiveTab('simulator');
+    setErrorBanner(null);
 
     if (autoTriageNow) {
       setTriagingKey(nextKey);
@@ -455,9 +527,15 @@ export default function App() {
               : b
           )
         );
+        setSuccessBanner(`Created ${nextKey} and completed AI triage (${triage.severity}).`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Auto-triage request failed.';
+        setErrorBanner(`Created ${nextKey}, but auto-triage failed: ${msg} You can retry from the Issue Panel.`);
       } finally {
         setTriagingKey(null);
       }
+    } else {
+      setSuccessBanner(`Created ${nextKey} and added it to the Jira triage queue.`);
     }
   };
 
@@ -504,6 +582,44 @@ export default function App() {
           : b
       )
     );
+    setSuccessBanner(`Linked ${bugKey} as a duplicate of ${parentKey}.`);
+  };
+
+  const handleToggleResolve = (bugKey: string) => {
+    const target = bugs.find((b) => b.key === bugKey);
+    if (!target) return;
+    const isResolving = target.status !== 'Resolved';
+    const nextStatus = isResolving
+      ? 'Resolved'
+      : target.duplicateOf
+        ? 'Duplicate Flagged'
+        : target.triage
+          ? 'Auto-Triaged'
+          : 'Needs Triage';
+
+    setBugs((prev) =>
+      prev.map((b) =>
+        b.key === bugKey
+          ? {
+              ...b,
+              status: nextStatus,
+              auditTrail: [
+                ...b.auditTrail,
+                {
+                  id: `ev-status-${Date.now()}`,
+                  timestamp: new Date().toISOString(),
+                  actor: 'Engineering Lead',
+                  action: isResolving ? 'Marked Resolved' : 'Reopened Issue',
+                  detail: `Transitioned Jira workflow status to ${nextStatus}.`,
+                },
+              ],
+            }
+          : b
+      )
+    );
+    setSuccessBanner(
+      isResolving ? `Resolved ${bugKey} and freed assignee capacity.` : `Reopened ${bugKey} as ${nextStatus}.`
+    );
   };
 
   const handleResetWorkspace = () => {
@@ -512,6 +628,7 @@ export default function App() {
     setRules(INITIAL_RULES);
     setDigest(null);
     setErrorBanner(null);
+    setSuccessBanner('Workspace reset to default Jira sample backlog.');
     setSelectedKey(INITIAL_BUGS[0].key);
     try {
       localStorage.removeItem(STORAGE_KEYS.bugs);
@@ -561,6 +678,23 @@ export default function App() {
             </div>
           )}
 
+          {successBanner && (
+            <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-sm text-emerald-800 dark:text-emerald-200">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{successBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSuccessBanner(null)}
+                aria-label="Dismiss notification"
+                className="text-emerald-600 dark:text-emerald-300 hover:opacity-80 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
           {activeTab === 'queue' && (
             <TriageQueueView
               bugs={bugs}
@@ -590,6 +724,8 @@ export default function App() {
               onRunTriage={handleRunTriage}
               onGenerateAutofix={handleGenerateAutofix}
               onApplyTriage={handleApplyTriage}
+              onLinkDuplicate={handleLinkDuplicate}
+              onToggleResolve={handleToggleResolve}
               onSimulateWebhook={handleSimulateWebhook}
             />
           )}

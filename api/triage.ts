@@ -6,6 +6,8 @@ import {
   formatApiError,
   getGeminiClient,
   parseDataUrl,
+  safeParseJson,
+  sanitizeTriageResult,
   triageResponseSchema,
 } from './_gemini.js';
 
@@ -113,14 +115,18 @@ Return a precise, actionable engineering triage JSON object.`;
       return;
     }
 
-    const parsed = JSON.parse(rawText);
+    const parsed = safeParseJson<Record<string, unknown>>(rawText);
+    const sanitized = sanitizeTriageResult(
+      parsed,
+      typeof bug.key === 'string' ? bug.key : undefined,
+      existingBugs as Array<Record<string, unknown>>,
+      engineers as Array<Record<string, unknown>>
+    );
     const reasoningNotes = extractThoughtSummary((interaction as { steps?: unknown }).steps);
 
     res.status(200).json({
       triage: {
-        ...parsed,
-        duplicateMatchKey: parsed.duplicateMatchKey ? parsed.duplicateMatchKey : null,
-        duplicateReason: parsed.duplicateReason ? parsed.duplicateReason : null,
+        ...sanitized,
         reasoningNotes: reasoningNotes || undefined,
         triagedAt: new Date().toISOString(),
         modelUsed: `${usedModel} (${reasoningDepth})`,

@@ -21,10 +21,14 @@ export function RoutingRulesView({
   const [condition, setCondition] = useState('');
   const [action, setAction] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !condition.trim() || !action.trim()) return;
+    if (!name.trim() || !condition.trim() || !action.trim()) {
+      setFormError('Please fill in the rule name, trigger condition, and enforced action.');
+      return;
+    }
     onAddRule({
       name: name.trim(),
       condition: condition.trim(),
@@ -33,6 +37,7 @@ export function RoutingRulesView({
     setName('');
     setCondition('');
     setAction('');
+    setFormError(null);
     setShowAddForm(false);
   };
 
@@ -135,6 +140,11 @@ export function RoutingRulesView({
             onSubmit={handleSubmit}
             className="border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-5 space-y-4"
           >
+            {formError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
+                {formError}
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -143,9 +153,12 @@ export function RoutingRulesView({
                 <input
                   type="text"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="e.g. Security Vulnerability Fast-Track"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <div>
@@ -155,9 +168,12 @@ export function RoutingRulesView({
                 <input
                   type="text"
                   value={condition}
-                  onChange={(e) => setCondition(e.target.value)}
+                  onChange={(e) => {
+                    setCondition(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="e.g. XSS, CSRF, or auth leak detected"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <div>
@@ -167,16 +183,22 @@ export function RoutingRulesView({
                 <input
                   type="text"
                   value={action}
-                  onChange={(e) => setAction(e.target.value)}
+                  onChange={(e) => {
+                    setAction(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="e.g. Set P0 - Blocker & label security"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowAddForm(false)}
+                onClick={() => {
+                  setFormError(null);
+                  setShowAddForm(false);
+                }}
                 className="px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Cancel

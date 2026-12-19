@@ -8,6 +8,7 @@ import {
   FileCode2,
   GitMerge,
   Loader2,
+  RotateCcw,
   Send,
   ShieldAlert,
   Terminal,
@@ -20,6 +21,11 @@ import type {
   JiraBug,
   ReasoningDepth,
 } from '../types/forgemind';
+import {
+  copyToClipboard,
+  extractSseEvents,
+  renderFormattedMessage,
+} from '../utils/uiHelpers';
 
 interface IssuePanelSimulatorProps {
   bugs: JiraBug[];
@@ -31,7 +37,9 @@ interface IssuePanelSimulatorProps {
   onRunTriage: (key: string, depth?: ReasoningDepth) => Promise<void>;
   onGenerateAutofix: (key: string) => Promise<void>;
   onApplyTriage: (key: string, commentOverride?: string) => void;
-  onSimulateWebhook: (key: string) => Promise<{
+  onLinkDuplicate: (bugKey: string, parentKey: string) => void;
+  onToggleResolve: (bugKey: string) => void;
+  onSimulateWebhook: (key: string, depth?: ReasoningDepth) => Promise<{
     forgeEvent: unknown;
     jiraRestMutation: unknown;
   }>;
@@ -55,6 +63,8 @@ export function IssuePanelSimulator({
   onRunTriage,
   onGenerateAutofix,
   onApplyTriage,
+  onLinkDuplicate,
+  onToggleResolve,
   onSimulateWebhook,
 }: IssuePanelSimulatorProps) {
   const bug = bugs.find((b) => b.key === selectedKey) ?? bugs[0];
@@ -75,7 +85,7 @@ export function IssuePanelSimulator({
   const [copilotInput, setCopilotInput] = useState('');
   const [streamingCopilot, setStreamingCopilot] = useState(false);
   const [copilotError, setCopilotError] = useState<string | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setCommentDraft(bug?.triage?.suggestedJiraComment ?? '');
@@ -84,9 +94,18 @@ export function IssuePanelSimulator({
     setCopilotError(null);
   }, [bug?.key, bug?.triage?.suggestedJiraComment]);
 
+  const activeMessageCount = bug ? (copilotByBug[bug.key] ?? []).length : 0;
+  const activeLastLength = bug
+    ? (copilotByBug[bug.key]?.[activeMessageCount - 1]?.content.length ?? 0)
+    : 0;
+
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [copilotByBug, bug?.key]);
+    if (panelMode !== 'copilot' || activeMessageCount === 0) return;
+    const container = chatContainerRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [panelMode, activeMessageCount, activeLastLength, bug?.key]);
 
   if (!bug) {
     return null;
@@ -100,17 +119,23 @@ export function IssuePanelSimulator({
   const isAutofixing = autofixingKey === bug.key;
   const messages = copilotByBug[bug.key] ?? [];
 
+  const validBugKeys = new Set(bugs.map((item) => item.key));
+
   const copyValue = async (field: string, value: string) => {
-    await navigator.clipboard.writeText(value);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField(null), 1800);
+    const ok = await copyToClipboard(value);
+    if (ok) {
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField(null), 1800);
+    }
   };
 
   const handleWebhookTest = async () => {
     setSimulatingWebhook(true);
     try {
-      const result = await onSimulateWebhook(bug.key);
+      const result = await onSimulateWebhook(bug.key, reasoningDepth);
       setWebhookTrace(result);
+    } catch {
+      // Error banner is handled in parent App state
     } finally {
       setSimulatingWebhook(false);
     }
@@ -172,15 +197,10 @@ export function IssuePanelSimulator({
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const chunks = buffer.split('\n\n');
-        buffer = chunks.pop() ?? '';
+        const { events, remainder } = extractSseEvents(buffer);
+        buffer = remainder;
 
-        for (const chunk of chunks) {
-          const line = chunk.trim();
-          if (!line.startsWith('data:')) continue;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) continue;
-          const parsed = JSON.parse(jsonStr);
+        for (const parsed of events) {
           if (parsed.error) {
             throw new Error(parsed.error);
           }
@@ -255,8 +275,26 @@ export function IssuePanelSimulator({
                 </span>
               </div>
 
-              <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                Reported {new Date(bug.createdAt).toLocaleString()}
+              <div className="flex items-center gap-3">
+                <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums hidden sm:block">
+                  Reported {new Date(bug.createdAt).toLocaleString()}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleResolve(bug.key)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    bug.status === 'Resolved'
+                      ? 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      : 'border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70'
+                  }`}
+                >
+                  {bug.status === 'Resolved' ? (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>{bug.status === 'Resolved' ? 'Reopen Issue' : 'Mark Resolved'}</span>
+                </button>
               </div>
             </div>
 
@@ -397,9 +435,9 @@ export function IssuePanelSimulator({
 
         {/* Right: ForgeMIND Native Issue Panel Extension */}
         <div className="xl:col-span-6 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
-            <div>
-              <div className="text-xs font-mono text-blue-600 dark:text-blue-400">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+            <div className="min-w-0">
+              <div className="text-xs font-mono text-blue-600 dark:text-blue-400 truncate">
                 jira:issuePanel · forgemind-issue-panel
               </div>
               <h3 className="mt-0.5 text-base font-display font-bold text-slate-900 dark:text-slate-100">
@@ -407,7 +445,7 @@ export function IssuePanelSimulator({
               </h3>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
                 <button
                   type="button"
@@ -558,8 +596,8 @@ export function IssuePanelSimulator({
 
                   {/* Duplicate Warning */}
                   {bug.triage.duplicateMatchKey && bug.triage.duplicateConfidence >= 50 && (
-                    <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 space-y-1.5">
-                      <div className="flex items-center justify-between text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
                         <span className="flex items-center gap-1.5">
                           <GitMerge className="h-3.5 w-3.5" />
                           <span>Semantic Duplicate Match: {bug.triage.duplicateMatchKey}</span>
@@ -572,6 +610,24 @@ export function IssuePanelSimulator({
                         <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
                           {bug.triage.duplicateReason}
                         </p>
+                      )}
+                      {bug.duplicateOf === bug.triage.duplicateMatchKey ? (
+                        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Linked as duplicate of {bug.duplicateOf}</span>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            bug.triage?.duplicateMatchKey &&
+                            onLinkDuplicate(bug.key, bug.triage.duplicateMatchKey)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/70 cursor-pointer"
+                        >
+                          <GitMerge className="h-3.5 w-3.5" />
+                          <span>Confirm & Link Duplicate to {bug.triage.duplicateMatchKey}</span>
+                        </button>
                       )}
                     </div>
                   )}
@@ -868,7 +924,10 @@ export function IssuePanelSimulator({
                 ))}
               </div>
 
-              <div className="h-80 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3 bg-slate-50/60 dark:bg-slate-950/50">
+              <div
+                ref={chatContainerRef}
+                className="h-80 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3 bg-slate-50/60 dark:bg-slate-950/50"
+              >
                 {messages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 px-4">
                     <p className="font-medium text-slate-700 dark:text-slate-300">
@@ -885,18 +944,23 @@ export function IssuePanelSimulator({
                       className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
                       <div
-                        className={`max-w-[88%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                        className={`max-w-[88%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed ${
                           msg.role === 'user'
-                            ? 'bg-blue-600 text-white'
+                            ? 'bg-blue-600 text-white whitespace-pre-wrap'
                             : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
                         }`}
                       >
-                        {msg.content || (streamingCopilot ? 'Thinking...' : '')}
+                        {msg.role === 'assistant'
+                          ? msg.content
+                            ? renderFormattedMessage(msg.content, validBugKeys, onSelectBug)
+                            : streamingCopilot
+                              ? 'Thinking...'
+                              : ''
+                          : msg.content}
                       </div>
                     </div>
                   ))
                 )}
-                <div ref={chatEndRef} />
               </div>
 
               {copilotError && (

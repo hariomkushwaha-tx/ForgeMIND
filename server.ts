@@ -146,6 +146,102 @@ function parseDataUrl(dataUrl?: string): { mimeType: string; data: string } | nu
   return { mimeType: match[1], data: match[2] };
 }
 
+function safeParseJson<T = Record<string, unknown>>(rawText: string): T {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    throw new Error('Model returned malformed JSON output. Please retry.');
+  }
+}
+
+interface SanitizedTriageOutput {
+  severity: string;
+  blastRadius: string;
+  securityRisk: string;
+  estimatedFixHours: number;
+  component: string;
+  suggestedJiraComment: string;
+  labels: string[];
+  suspectedFiles: string[];
+  reproductionSteps: string[];
+  recommendedAssigneeId: string;
+  duplicateMatchKey: string | null;
+  duplicateConfidence: number;
+  duplicateReason: string | null;
+  [key: string]: unknown;
+}
+
+function sanitizeTriageResult(
+  parsed: Record<string, unknown>,
+  bugKey: string | undefined,
+  existingBugs: Array<Record<string, unknown>>,
+  engineers: Array<Record<string, unknown>>
+): SanitizedTriageOutput {
+  const validSeverities = new Set(['P0 - Blocker', 'P1 - Critical', 'P2 - Major', 'P3 - Minor']);
+  const validBlast = new Set(['Localized', 'Service-Wide', 'Cross-Platform']);
+  const validRisk = new Set(['None', 'Low', 'Elevated', 'Critical']);
+
+  const validBugKeys = new Set(
+    existingBugs
+      .map((b) => (typeof b.key === 'string' ? b.key : ''))
+      .filter((k) => Boolean(k) && k !== bugKey)
+  );
+  const rawDupKey = typeof parsed.duplicateMatchKey === 'string' ? parsed.duplicateMatchKey.trim() : '';
+  const hasValidDup = Boolean(rawDupKey) && validBugKeys.has(rawDupKey);
+
+  const validEngineerIds = engineers
+    .map((e) => (typeof e.id === 'string' ? e.id : ''))
+    .filter(Boolean);
+  const rawAssignee = typeof parsed.recommendedAssigneeId === 'string' ? parsed.recommendedAssigneeId.trim() : '';
+  const safeAssignee = validEngineerIds.includes(rawAssignee)
+    ? rawAssignee
+    : validEngineerIds[0] || rawAssignee;
+
+  const rawConfidence = Number(parsed.duplicateConfidence);
+  const safeConfidence =
+    hasValidDup && Number.isFinite(rawConfidence)
+      ? Math.max(0, Math.min(100, Math.round(rawConfidence)))
+      : 0;
+
+  const rawHours = Number(parsed.estimatedFixHours);
+  const safeHours = Number.isFinite(rawHours) && rawHours > 0 ? Math.round(rawHours * 10) / 10 : 2;
+
+  return {
+    ...parsed,
+    severity: validSeverities.has(String(parsed.severity)) ? String(parsed.severity) : 'P2 - Major',
+    blastRadius: validBlast.has(String(parsed.blastRadius)) ? String(parsed.blastRadius) : 'Localized',
+    securityRisk: validRisk.has(String(parsed.securityRisk)) ? String(parsed.securityRisk) : 'None',
+    estimatedFixHours: safeHours,
+    component:
+      typeof parsed.component === 'string' && parsed.component.trim()
+        ? parsed.component.trim()
+        : 'core-service',
+    suggestedJiraComment:
+      typeof parsed.suggestedJiraComment === 'string' ? parsed.suggestedJiraComment.trim() : '',
+    labels: Array.isArray(parsed.labels)
+      ? parsed.labels.filter((l): l is string => typeof l === 'string' && l.trim().length > 0).slice(0, 6)
+      : [],
+    suspectedFiles: Array.isArray(parsed.suspectedFiles)
+      ? parsed.suspectedFiles.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).slice(0, 5)
+      : [],
+    reproductionSteps: Array.isArray(parsed.reproductionSteps)
+      ? parsed.reproductionSteps.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 6)
+      : [],
+    recommendedAssigneeId: safeAssignee,
+    duplicateMatchKey: hasValidDup ? rawDupKey : null,
+    duplicateConfidence: safeConfidence,
+    duplicateReason:
+      hasValidDup && typeof parsed.duplicateReason === 'string' && parsed.duplicateReason.trim()
+        ? parsed.duplicateReason.trim()
+        : null,
+  };
+}
+
 const triageResponseSchema = {
   type: 'object',
   properties: {
@@ -351,14 +447,18 @@ Return a precise, actionable engineering triage JSON object.`;
       return;
     }
 
-    const parsed = JSON.parse(rawText);
+    const parsed = safeParseJson<Record<string, unknown>>(rawText);
+    const sanitized = sanitizeTriageResult(
+      parsed,
+      typeof bug.key === 'string' ? bug.key : undefined,
+      Array.isArray(existingBugs) ? existingBugs : [],
+      Array.isArray(engineers) ? engineers : []
+    );
     const reasoningNotes = extractThoughtSummary((interaction as { steps?: unknown }).steps);
 
     res.json({
       triage: {
-        ...parsed,
-        duplicateMatchKey: parsed.duplicateMatchKey ? parsed.duplicateMatchKey : null,
-        duplicateReason: parsed.duplicateReason ? parsed.duplicateReason : null,
+        ...sanitized,
         reasoningNotes: reasoningNotes || undefined,
         triagedAt: new Date().toISOString(),
         modelUsed: `${usedModel} (${thinkingLevel})`,
@@ -447,7 +547,7 @@ Provide idiomatic TypeScript code, realistic error handling, and a thorough regr
 
     res.json({
       autofix: {
-        ...JSON.parse(rawText),
+        ...safeParseJson(rawText),
         generatedAt: new Date().toISOString(),
       },
     });
@@ -612,7 +712,7 @@ app.post('/api/digest', async (req, res) => {
       return;
     }
 
-    res.json({ digest: JSON.parse(rawText) });
+    res.json({ digest: safeParseJson(rawText) });
   } catch (err) {
     const formatted = formatApiError(err);
     res.status(formatted.status).json({ error: formatted.message });
@@ -621,29 +721,51 @@ app.post('/api/digest', async (req, res) => {
 
 app.post('/api/webhook-simulate', async (req, res) => {
   try {
-    const { bug, existingBugs = [], engineers = [], rules = [] } = req.body ?? {};
+    const {
+      bug,
+      existingBugs = [],
+      engineers = [],
+      rules = [],
+      reasoningDepth = 'high',
+    } = req.body ?? {};
     if (!bug || !bug.summary) {
       res.status(400).json({ error: 'Bug payload is required for Forge trigger simulation.' });
       return;
     }
 
     const ai = getGeminiClient();
+    const thinkingLevel = reasoningDepth === 'low' ? 'low' : 'high';
 
     const rosterContext = (Array.isArray(engineers) ? engineers : [])
-      .map((eng) => `${eng.id}: ${eng.name} (${(eng.expertise || []).join(', ')})`)
+      .map(
+        (eng) =>
+          `${eng.id}: ${eng.name} (${(eng.expertise || []).join(', ')}) | Active: ${eng.activeBugs ?? 0}/${eng.maxCapacity ?? 5}`
+      )
       .join('\n');
 
     const peerContext = (Array.isArray(existingBugs) ? existingBugs : [])
       .filter((b) => b.key !== bug.key)
-      .slice(0, 10)
+      .slice(0, 12)
       .map((b) => `${b.key}: ${b.summary}`)
       .join('\n');
+
+    const promptText = `Process Forge event for ${bug.key}: ${bug.summary}\nEnvironment: ${bug.environment || 'Production'}\nDesc: ${bug.description || 'N/A'}\nTrace: ${bug.stackTrace || 'N/A'}\nPeers:\n${peerContext || 'None'}\nRoster:\n${rosterContext || 'None'}\nActive rules count: ${Array.isArray(rules) ? rules.filter((r) => r.enabled).length : 0}`;
+    const parsedImage = parseDataUrl(bug.screenshotDataUrl);
+    const inputPayload = parsedImage
+      ? [
+          { type: 'image' as const, mime_type: parsedImage.mimeType, data: parsedImage.data },
+          { type: 'text' as const, text: `${promptText}\n\nNote: An error screenshot is attached.` },
+        ]
+      : promptText;
 
     const { result: interaction, usedModel } = await createInteractionWithRetry(ai, {
       model: 'gemini-4-hydrogen',
       system_instruction:
-        'You are an Atlassian Forge backend trigger handler processing avi:jira:created:issue events.',
-      input: `Process Forge event for ${bug.key}: ${bug.summary}\nDesc: ${bug.description}\nTrace: ${bug.stackTrace || 'N/A'}\nPeers:\n${peerContext}\nRoster:\n${rosterContext}\nActive rules count: ${Array.isArray(rules) ? rules.filter((r) => r.enabled).length : 0}`,
+        'You are an Atlassian Forge backend trigger handler processing avi:jira:created:issue events. Never invent non-existent engineer IDs or duplicate Jira keys.',
+      input: inputPayload,
+      generation_config: {
+        thinking_level: thinkingLevel,
+      },
       store: false,
       response_format: {
         type: 'text',
@@ -658,7 +780,12 @@ app.post('/api/webhook-simulate', async (req, res) => {
       return;
     }
 
-    const triage = JSON.parse(rawText);
+    const triage = sanitizeTriageResult(
+      safeParseJson<Record<string, unknown>>(rawText),
+      typeof bug.key === 'string' ? bug.key : undefined,
+      Array.isArray(existingBugs) ? existingBugs : [],
+      Array.isArray(engineers) ? engineers : []
+    );
 
     const jiraPriorityMap: Record<string, string> = {
       'P0 - Blocker': 'Highest',
@@ -704,10 +831,8 @@ app.post('/api/webhook-simulate', async (req, res) => {
     res.json({
       triage: {
         ...triage,
-        duplicateMatchKey: triage.duplicateMatchKey ? triage.duplicateMatchKey : null,
-        duplicateReason: triage.duplicateReason ? triage.duplicateReason : null,
         triagedAt: new Date().toISOString(),
-        modelUsed: usedModel,
+        modelUsed: `${usedModel} (${thinkingLevel})`,
       },
       forgeEvent,
       jiraRestMutation,

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, FileCode2, Terminal } from 'lucide-react';
 import { FORGE_PROJECT_FILES } from '../data/seedData';
+import { copyToClipboard } from '../utils/uiHelpers';
 
 export function ForgeCodebaseView() {
   const [activePath, setActivePath] = useState(FORGE_PROJECT_FILES[0].path);
@@ -10,9 +11,11 @@ export function ForgeCodebaseView() {
     FORGE_PROJECT_FILES.find((f) => f.path === activePath) ?? FORGE_PROJECT_FILES[0];
 
   const handleCopyFile = async () => {
-    await navigator.clipboard.writeText(activeFile.content);
-    setCopiedPath(activeFile.path);
-    setTimeout(() => setCopiedPath(null), 1800);
+    const ok = await copyToClipboard(activeFile.content);
+    if (ok) {
+      setCopiedPath(activeFile.path);
+      window.setTimeout(() => setCopiedPath(null), 1800);
+    }
   };
 
   const handleDownloadFile = (filename: string, content: string) => {
@@ -31,15 +34,23 @@ export function ForgeCodebaseView() {
     const lines = [
       '#!/usr/bin/env bash',
       'set -euo pipefail',
-      'mkdir -p forgemind-forge-app/src/triggers forgemind-forge-app/src/resolvers forgemind-forge-app/src/frontend forgemind-forge-app/src/services forgemind-forge-app/src/actions',
-      'cd forgemind-forge-app',
+      'APP_DIR="forgemind-forge-app"',
+      'mkdir -p "$APP_DIR"',
+      'cd "$APP_DIR"',
     ];
     FORGE_PROJECT_FILES.forEach((file) => {
-      lines.push(`cat <<'FORGEMIND_EOF' > ${file.path}`);
+      lines.push(`mkdir -p "$(dirname "${file.path}")"`);
+      lines.push(`cat <<'FORGEMIND_EOF' > "${file.path}"`);
       lines.push(file.content);
       lines.push('FORGEMIND_EOF');
     });
-    lines.push('echo "ForgeMIND Atlassian Forge project generated. Next: npm install && forge register && forge deploy"');
+    lines.push('echo ""');
+    lines.push('echo "ForgeMIND Atlassian Forge project generated in ./$APP_DIR"');
+    lines.push('echo "Next steps:"');
+    lines.push('echo "  1. cd $APP_DIR && npm install"');
+    lines.push('echo "  2. forge login && forge register"');
+    lines.push('echo "  3. forge variables set GEMINI_API_KEY <YOUR_GEMINI_API_KEY>"');
+    lines.push('echo "  4. forge deploy && forge install --product jira --site your-domain.atlassian.net"');
 
     handleDownloadFile('setup-forgemind-forge.sh', lines.join('\n'));
   };

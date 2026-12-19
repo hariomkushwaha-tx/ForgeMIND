@@ -147,6 +147,100 @@ export function parseDataUrl(dataUrl?: unknown): { mimeType: string; data: strin
   return { mimeType: match[1], data: match[2] };
 }
 
+export function safeParseJson<T = Record<string, unknown>>(rawText: string): T {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    throw new Error('Model returned malformed JSON output. Please retry.');
+  }
+}
+
+export interface SanitizedTriageOutput {
+  severity: string;
+  blastRadius: string;
+  securityRisk: string;
+  estimatedFixHours: number;
+  component: string;
+  suggestedJiraComment: string;
+  labels: string[];
+  suspectedFiles: string[];
+  reproductionSteps: string[];
+  recommendedAssigneeId: string;
+  duplicateMatchKey: string | null;
+  duplicateConfidence: number;
+  duplicateReason: string | null;
+  [key: string]: unknown;
+}
+
+export function sanitizeTriageResult(
+  parsed: Record<string, unknown>,
+  bugKey: string | undefined,
+  existingBugs: Array<Record<string, unknown>>,
+  engineers: Array<Record<string, unknown>>
+): SanitizedTriageOutput {
+  const validSeverities = new Set(['P0 - Blocker', 'P1 - Critical', 'P2 - Major', 'P3 - Minor']);
+  const validBlast = new Set(['Localized', 'Service-Wide', 'Cross-Platform']);
+  const validRisk = new Set(['None', 'Low', 'Elevated', 'Critical']);
+
+  const validBugKeys = new Set(
+    existingBugs
+      .map((b) => (typeof b.key === 'string' ? b.key : ''))
+      .filter((k) => Boolean(k) && k !== bugKey)
+  );
+  const rawDupKey = typeof parsed.duplicateMatchKey === 'string' ? parsed.duplicateMatchKey.trim() : '';
+  const hasValidDup = Boolean(rawDupKey) && validBugKeys.has(rawDupKey);
+
+  const validEngineerIds = engineers
+    .map((e) => (typeof e.id === 'string' ? e.id : ''))
+    .filter(Boolean);
+  const rawAssignee = typeof parsed.recommendedAssigneeId === 'string' ? parsed.recommendedAssigneeId.trim() : '';
+  const safeAssignee = validEngineerIds.includes(rawAssignee)
+    ? rawAssignee
+    : validEngineerIds[0] || rawAssignee;
+
+  const rawConfidence = Number(parsed.duplicateConfidence);
+  const safeConfidence = hasValidDup && Number.isFinite(rawConfidence)
+    ? Math.max(0, Math.min(100, Math.round(rawConfidence)))
+    : 0;
+
+  const rawHours = Number(parsed.estimatedFixHours);
+  const safeHours = Number.isFinite(rawHours) && rawHours > 0 ? Math.round(rawHours * 10) / 10 : 2;
+
+  return {
+    ...parsed,
+    severity: validSeverities.has(String(parsed.severity)) ? String(parsed.severity) : 'P2 - Major',
+    blastRadius: validBlast.has(String(parsed.blastRadius)) ? String(parsed.blastRadius) : 'Localized',
+    securityRisk: validRisk.has(String(parsed.securityRisk)) ? String(parsed.securityRisk) : 'None',
+    estimatedFixHours: safeHours,
+    component:
+      typeof parsed.component === 'string' && parsed.component.trim()
+        ? parsed.component.trim()
+        : 'core-service',
+    suggestedJiraComment:
+      typeof parsed.suggestedJiraComment === 'string' ? parsed.suggestedJiraComment.trim() : '',
+    labels: Array.isArray(parsed.labels)
+      ? parsed.labels.filter((l): l is string => typeof l === 'string' && l.trim().length > 0).slice(0, 6)
+      : [],
+    suspectedFiles: Array.isArray(parsed.suspectedFiles)
+      ? parsed.suspectedFiles.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).slice(0, 5)
+      : [],
+    reproductionSteps: Array.isArray(parsed.reproductionSteps)
+      ? parsed.reproductionSteps.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 6)
+      : [],
+    recommendedAssigneeId: safeAssignee,
+    duplicateMatchKey: hasValidDup ? rawDupKey : null,
+    duplicateConfidence: safeConfidence,
+    duplicateReason: hasValidDup && typeof parsed.duplicateReason === 'string' && parsed.duplicateReason.trim()
+      ? parsed.duplicateReason.trim()
+      : null,
+  };
+}
+
 export const triageResponseSchema = {
   type: 'object',
   properties: {

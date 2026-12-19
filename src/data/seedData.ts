@@ -655,16 +655,27 @@ import { invoke } from '@forge/bridge';
 export const IssuePanel = () => {
   const [triage, setTriage] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [applied, setApplied] = useState(false);
 
   useEffect(() => {
-    invoke('getTriageState').then(setTriage);
+    invoke('getTriageState')
+      .then((state) => {
+        if (state) setTriage(state);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load triage state.'));
   }, []);
 
   const handleRunTriage = async () => {
     setLoading(true);
+    setError(null);
+    setApplied(false);
     try {
       const result = await invoke('runOnDemandTriage');
       setTriage(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to run Gemini triage.');
     } finally {
       setLoading(false);
     }
@@ -672,11 +683,20 @@ export const IssuePanel = () => {
 
   const handleApply = async () => {
     if (!triage) return;
-    await invoke('applyTriageToJira', {
-      assigneeAccountId: triage.recommendedAssigneeId,
-      labels: triage.labels,
-      commentText: triage.suggestedJiraComment,
-    });
+    setApplying(true);
+    setError(null);
+    try {
+      await invoke('applyTriageToJira', {
+        assigneeAccountId: triage.recommendedAssigneeId,
+        labels: triage.labels,
+        commentText: triage.suggestedJiraComment,
+      });
+      setApplied(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply triage updates to Jira.');
+    } finally {
+      setApplying(false);
+    }
   };
 
   return (
@@ -687,6 +707,18 @@ export const IssuePanel = () => {
           Run AI Triage
         </Button>
       </Inline>
+
+      {error && (
+        <SectionMessage appearance="error" title="Triage Action Failed">
+          <Text>{error}</Text>
+        </SectionMessage>
+      )}
+
+      {applied && (
+        <SectionMessage appearance="success" title="Applied to Jira">
+          <Text>Labels, assignee, and triage comment have been posted.</Text>
+        </SectionMessage>
+      )}
 
       {triage && (
         <Box>
@@ -703,7 +735,7 @@ export const IssuePanel = () => {
                 </Text>
               </SectionMessage>
             )}
-            <Button appearance="subtle" onClick={handleApply}>
+            <Button appearance="subtle" isLoading={applying} onClick={handleApply}>
               Apply Triage to Jira Issue
             </Button>
           </Stack>
@@ -868,7 +900,6 @@ ForgeReconciler.render(<ProjectPage />);`,
   "name": "forgemind-jira-triage",
   "version": "1.0.0",
   "description": "Autonomous AI Bug Triage Plugin for Atlassian Jira Cloud (Codegeist 2026)",
-  "main": "src/index.ts",
   "scripts": {
     "lint": "forge lint",
     "deploy": "forge deploy",

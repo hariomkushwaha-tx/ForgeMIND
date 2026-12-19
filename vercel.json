@@ -3,9 +3,12 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/*.ts": {
-      "maxDuration": 60
-    }
+    "api/triage.ts": { "maxDuration": 60 },
+    "api/autofix.ts": { "maxDuration": 60 },
+    "api/copilot.ts": { "maxDuration": 60 },
+    "api/digest.ts": { "maxDuration": 60 },
+    "api/webhook-simulate.ts": { "maxDuration": 60 },
+    "api/rovo.ts": { "maxDuration": 60 }
   },
   "rewrites": [
     {

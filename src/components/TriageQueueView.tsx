@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -85,6 +86,7 @@ export function TriageQueueView({
   const [statusFilter, setStatusFilter] = useState<'all' | 'needs' | 'triaged' | 'duplicates'>('all');
   const [severityFilter, setSeverityFilter] = useState<'all' | SeverityTier | 'Untriaged'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [exportedCsv, setExportedCsv] = useState(false);
 
   const metrics = useMemo(() => {
     const needsTriage = bugs.filter((b) => b.status === 'Needs Triage').length;
@@ -129,7 +131,11 @@ export function TriageQueueView({
   }, [engineers]);
 
   const handleExportCsv = () => {
-    const escapeCsv = (val: string) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escapeCsv = (val: string) => {
+      const raw = String(val ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const headers = [
       'Issue Key',
       'Summary',
@@ -167,6 +173,8 @@ export function TriageQueueView({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    setExportedCsv(true);
+    window.setTimeout(() => setExportedCsv(false), 2000);
   };
 
   return (
@@ -188,8 +196,12 @@ export function TriageQueueView({
             disabled={filteredBugs.length === 0}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Download className="h-4 w-4" />
-            <span>Export CSV</span>
+            {exportedCsv ? (
+              <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            <span>{exportedCsv ? 'Exported' : 'Export CSV'}</span>
           </button>
 
           <button

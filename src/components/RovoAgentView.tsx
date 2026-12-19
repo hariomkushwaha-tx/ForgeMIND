@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, Send, Trash2 } from 'lucide-react';
 import type { CopilotMessage, Engineer, JiraBug, TriageRule } from '../types/forgemind';
+import { extractSseEvents, renderFormattedMessage } from '../utils/uiHelpers';
 
 interface RovoAgentViewProps {
   bugs: JiraBug[];
@@ -26,11 +27,16 @@ export function RovoAgentView({
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const lastMsgLength = messages[messages.length - 1]?.content.length ?? 0;
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    if (messages.length === 0) return;
+    const container = containerRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [messages.length, lastMsgLength]);
 
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
@@ -76,13 +82,10 @@ export function RovoAgentView({
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const chunks = buffer.split('\n\n');
-        buffer = chunks.pop() ?? '';
+        const { events, remainder } = extractSseEvents(buffer);
+        buffer = remainder;
 
-        for (const chunk of chunks) {
-          const line = chunk.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = JSON.parse(line.slice(5).trim());
+        for (const payload of events) {
           if (payload.error) throw new Error(payload.error);
           if (payload.text) {
             setMessages((prev) =>
@@ -103,26 +106,7 @@ export function RovoAgentView({
     }
   };
 
-  // Extract mentioned Jira keys (e.g., FM-108) for quick navigation
-  const renderMessageWithKeys = (content: string) => {
-    const parts = content.split(/(FM-\d+)/g);
-    const validKeys = new Set(bugs.map((b) => b.key));
-    return parts.map((part, i) => {
-      if (validKeys.has(part)) {
-        return (
-          <button
-            key={`${part}-${i}`}
-            type="button"
-            onClick={() => onOpenIssue(part)}
-            className="font-mono font-semibold text-blue-600 dark:text-blue-400 underline underline-offset-2 hover:opacity-80 cursor-pointer mx-0.5"
-          >
-            {part}
-          </button>
-        );
-      }
-      return <React.Fragment key={i}>{part}</React.Fragment>;
-    });
-  };
+  const validKeys = new Set(bugs.map((b) => b.key));
 
   return (
     <div className="space-y-6">
@@ -163,7 +147,10 @@ export function RovoAgentView({
             </span>
           </div>
 
-          <div className="h-[440px] overflow-y-auto p-5 space-y-4 bg-slate-50/60 dark:bg-slate-950/40">
+          <div
+            ref={containerRef}
+            className="h-[440px] overflow-y-auto p-5 space-y-4 bg-slate-50/60 dark:bg-slate-950/40"
+          >
             {messages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2">
                 <Bot className="h-8 w-8 text-blue-600" />
@@ -181,15 +168,15 @@ export function RovoAgentView({
                   className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
                       msg.role === 'user'
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-blue-600 text-white whitespace-pre-wrap'
                         : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
                     }`}
                   >
                     {msg.role === 'assistant'
                       ? msg.content
-                        ? renderMessageWithKeys(msg.content)
+                        ? renderFormattedMessage(msg.content, validKeys, onOpenIssue)
                         : streaming
                           ? 'Analyzing backlog...'
                           : ''
@@ -198,7 +185,6 @@ export function RovoAgentView({
                 </div>
               ))
             )}
-            <div ref={endRef} />
           </div>
 
           {error && (

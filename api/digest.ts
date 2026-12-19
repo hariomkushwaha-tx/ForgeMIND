@@ -4,6 +4,7 @@ import {
   createInteractionWithRetry,
   formatApiError,
   getGeminiClient,
+  safeParseJson,
 } from './_gemini.js';
 
 const digestResponseSchema = {
@@ -74,7 +75,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    res.status(200).json({ digest: JSON.parse(rawText) });
+    res.status(200).json({ digest: safeParseJson(rawText) });
   } catch (err) {
     const formatted = formatApiError(err);
     res.status(formatted.status).json({ error: formatted.message });
